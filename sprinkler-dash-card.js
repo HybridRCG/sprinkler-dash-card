@@ -1,4 +1,4 @@
-const CARD_VERSION = '3.3.4';
+const CARD_VERSION = '3.3.5';
 const MAX_ZONES = 12;
 // ── Server-side engine ──────────────────────────────────────────────
 // Everything that must keep working when no browser is open (or when HA
@@ -7,7 +7,9 @@ const MAX_ZONES = 12;
 //   input_text.sprinkler_queue      "run:3,4,5" while a schedule run is in progress
 //   input_text.sprinkler_rain_pause ISO time the rain rule paused the schedule
 //   automation.sprinkler_controller auto-generated from the card config
-const ENGINE_VERSION = 7;
+const ENGINE_VERSION = 8;
+// rain sensors that reset (daily/today/event totals): a rain rule on these misses rain that falls across midnight
+const DAILY_RAIN_RE = /daily|today|_day_|event|per_day/i;
 const CONTROLLER_ID = 'sprinkler_dash_controller';
 const QUEUE_E = 'input_text.sprinkler_queue';
 const RAIN_PAUSE_E = 'input_text.sprinkler_rain_pause';
@@ -291,7 +293,8 @@ class SprinklerDashCardV2 extends HTMLElement {
     const msg = rows.length > 1 ? 'Run the scheduled zones now with the ' + rows[two ? 1 : 0].label.toLowerCase() + ' minutes?' : 'Run all scheduled zones now?';
     this._confirm(title, msg).then(ok => {
       if (!ok) return;
-      this._svc('script','turn_on',{entity_id:script});
+      // force: a manual start overrides the rain gate
+      this._svc('script','turn_on',{entity_id:script, variables:{ force: true }});
     });
   }
 
@@ -374,6 +377,7 @@ class SprinklerDashCardV2 extends HTMLElement {
       sequence: [
         // with two schedules a run can still be going when the other one fires: do not restart it
         ...(this._schedEntities().length > 1 ? [{ condition:'template', value_template: "{{ ':' not in states('" + QUEUE_E + "') }}" }] : []),
+        ...this._rainGate(),
         { action:'input_text.set_value', target:{ entity_id: QUEUE_E }, data:{ value: 'run:' + nums.join(',') } },
         { event: ADVANCE_EVENT, event_data: { source: 'script' } },
       ],
@@ -390,10 +394,32 @@ class SprinklerDashCardV2 extends HTMLElement {
       mode: 'single',
       sequence: [
         { condition:'template', value_template: "{{ ':' not in states('" + QUEUE_E + "') }}" },
+        ...this._rainGate(),
         { action:'input_text.set_value', target:{ entity_id: QUEUE_E }, data:{ value: 'run2:' + nums.join(',') } },
         { event: ADVANCE_EVENT, event_data: { source: 'script2' } },
       ],
     };
+  }
+
+  // Rain gate for both schedule scripts: a scheduled run is skipped while the rain
+  // sensor is over the limit or a rain pause is still counting down — whichever
+  // schedule fires, and even if its switch was left (or turned back) on.
+  // Start buttons on the card pass force:true and always run.
+  _rainGate() {
+    const rules = this._cfg.rules || {};
+    const rain = this._cfg.rain_sensor || '';
+    if (rules.rain_disable_schedule === false || !rain || !this._schedEntities().length) return [];
+    const thresh = parseFloat(this._cfg.rain_threshold) || 5;
+    const wet = "states('" + rain + "') | float(0) > " + thresh +
+      " or states('" + RAIN_PAUSE_E + "') not in ['', 'unknown', 'unavailable']";
+    return [{
+      if: [{ condition:'template', value_template: "{{ not (force | default(false) | bool) and (" + wet + ") }}" }],
+      then: [
+        { action:'persistent_notification.create', data:{ title:'Sprinklers', notification_id:'sprinkler_rain_skip',
+          message: "Scheduled run skipped — rain {{ states('" + rain + "') }} mm (limit " + thresh + " mm) or rain pause still active." } },
+        { stop: 'rain' },
+      ],
+    }];
   }
 
   // which script a schedule row runs
@@ -847,16 +873,13 @@ class SprinklerDashCardV2 extends HTMLElement {
     if (useRain && multi) {
       const was = "(" + pausedList + ") if (" + pauseSet + ") else []";
       branches.push({ conditions:[{ condition:'trigger', id:'rain_high' }], sequence:[
+        // pause EVERY schedule that is on; the pause is always written (even if both were
+        // already off by hand) so the scripts' rain gate keeps both schedules from running
         { variables:{ on_now: "{{ scheds | select('is_state','on') | list }}", was: "{{ " + was + " }}" } },
         { if:[ tpl("{{ on_now | count > 0 }}") ], then:[
           { action:'switch.turn_off', target:{ entity_id: "{{ on_now }}" } },
-          { action:'input_text.set_value', target:{ entity_id: RAIN_PAUSE_E }, data:{ value: "{{ now().isoformat() ~ '|' ~ ((was + on_now) | unique | join(',')) }}" } },
-        ], else:[
-          // more rain while already paused: restart the countdown, keep the paused list
-          { if:[ tpl("{{ " + pauseSet + " }}") ], then:[
-            { action:'input_text.set_value', target:{ entity_id: RAIN_PAUSE_E }, data:{ value: "{{ now().isoformat() ~ '|' ~ (was | join(',')) }}" } },
-          ]},
         ]},
+        { action:'input_text.set_value', target:{ entity_id: RAIN_PAUSE_E }, data:{ value: "{{ now().isoformat() ~ '|' ~ ((was + on_now) | unique | join(',')) }}" } },
       ]});
       branches.push({ conditions:[{ condition:'trigger', id:'rain_more' }], sequence:[
         tpl("{{ " + pauseSet +
@@ -1048,6 +1071,8 @@ class SprinklerDashCardV2 extends HTMLElement {
     .ztop{display:flex;align-items:center;gap:6px;margin-bottom:6px}
     .zseq{width:20px;height:20px;border-radius:50%;background:rgba(255,255,255,0.06);color:var(--secondary-text-color,#555);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;border:1px solid rgba(255,255,255,0.08);transition:background .2s,color .2s}
     .zseq--on{background:rgba(26,138,100,0.4);color:#4dc49a;border-color:rgba(77,196,154,0.4)}
+    .zseq--done{background:rgba(26,138,100,0.25);color:#4dc49a;border-color:rgba(77,196,154,0.5)}
+    .zseq--queued{background:rgba(255,180,60,0.1);color:rgba(255,180,60,0.85);border-color:rgba(255,180,60,0.35)}
     .zname{flex:1;font-size:13px;font-weight:700;color:var(--primary-text-color,#f0f0f0);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .zone--on .zname{color:#7de8c0}
     .zone--disabled .zname{color:var(--secondary-text-color,#555);text-decoration:line-through}
@@ -1829,8 +1854,19 @@ class SprinklerDashCardV2 extends HTMLElement {
     .forEach(f=>{
       const row=document.createElement('div'); row.className='cfg-field-row';
       const lbl=document.createElement('label'); lbl.className='cfg-field-lbl'; lbl.textContent=f.label;
-      const wrap=this._makeEntityInput(f.val,(val)=>{ this._saveConfig({[f.key]:val}); this._update(); });
+      let setRainWarn=null;
+      const wrap=this._makeEntityInput(f.val,(val)=>{ this._saveConfig({[f.key]:val}); this._update(); if(setRainWarn) setRainWarn(val); });
       row.append(lbl,wrap); slist.appendChild(row);
+      if (f.key==='rain_sensor') {
+        // a daily total resets at midnight: rain split across midnight never crosses the limit
+        const warn=document.createElement('div'); warn.className='cfg-note'; warn.style.cssText='font-size:10px;margin:-2px 0 2px 78px;color:#ffcc44';
+        setRainWarn=(v)=>{
+          const daily=!!v && DAILY_RAIN_RE.test(v);
+          warn.style.display=daily?'':'none';
+          warn.textContent=daily?'⚠ This looks like a daily/event total that resets (e.g. at midnight), so rain falling across midnight never reaches the limit. Use a rolling 24h rain sensor instead.':'';
+        };
+        setRainWarn(f.val); slist.appendChild(warn);
+      }
     });
 
     const schHint=document.createElement('div'); schHint.className='cfg-note'; schHint.style.cssText='font-size:10px;margin:-2px 0 2px 78px';
@@ -2469,6 +2505,12 @@ class SprinklerDashCardV2 extends HTMLElement {
     if(!this._built)return;
     let active=0;
     const queued=this._queuedZoneNums();
+    // start of the schedule run in progress (latest trigger of either schedule script); 0 = no run
+    let runStart=0;
+    if (/^run2?:/.test(this._queueState())) {
+      runStart = Math.max(0, ...['script.sprinkler', 'script.' + SCRIPT2]
+        .map(e => Date.parse(this._hass.states[e]?.attributes?.last_triggered || '')).filter(t => !isNaN(t)));
+    }
     this._activeZones().forEach((z,i)=>{
       const swState=z.sw?this._hass.states[z.sw]:null;
       const isOn=swState?.state==='on';
@@ -2484,7 +2526,20 @@ class SprinklerDashCardV2 extends HTMLElement {
       this.shadowRoot.getElementById('zskip-'+i)?.classList.toggle('zskip--active', skipped);
       const skipEl = this.shadowRoot.getElementById('zskip-'+i);
       if (skipEl) skipEl.title = skipped ? 'Skipped — tap to cancel' : 'Skip next scheduled run';
-      this.shadowRoot.getElementById('zseq-'+i)?.classList.toggle('zseq--on',isOn);
+      // numbered circle during a schedule run (either schedule): green = watering now,
+      // ✓ = already watered this run, amber = still queued
+      const seqEl=this.shadowRoot.getElementById('zseq-'+i);
+      if (seqEl) {
+        const inRun = runStart > 0;
+        const isQueued = inRun && !isOn && queued.includes(i+1);
+        const lc = Date.parse(swState?.last_changed||'');
+        const isDone = inRun && !isOn && !isQueued && z.sw && z.schedule_enabled!==false && !isNaN(lc) && lc >= runStart - 5000;
+        seqEl.classList.toggle('zseq--on', isOn);
+        seqEl.classList.toggle('zseq--queued', isQueued);
+        seqEl.classList.toggle('zseq--done', !!isDone);
+        const txt = isDone ? '✓' : String(i+1);
+        if (seqEl.textContent !== txt) seqEl.textContent = txt;
+      }
       this.shadowRoot.getElementById('ztog-'+i)?.classList.toggle('ztoggle--on',isOn);
       const inp=this.shadowRoot.getElementById('zdur-'+i);
       if(inp&&inp!==this.shadowRoot.activeElement){inp.min=durMin;inp.max=durMax;inp.value=durVal;}
@@ -2546,6 +2601,14 @@ class SprinklerDashCardV2 extends HTMLElement {
     return { ms, paused: list !== undefined ? list.split(',').filter(Boolean) : [this._schedEntities()[0]] };
   }
 
+  // mirrors _rainGate(): would a scheduled run be skipped right now?
+  _rainGateActive() {
+    const rain = this._cfg.rain_sensor;
+    if (this._cfg.rules?.rain_disable_schedule === false || !rain) return false;
+    const v = parseFloat(this._hass.states[rain]?.state);
+    return (!isNaN(v) && v > (parseFloat(this._cfg.rain_threshold) || 5)) || !!this._rainPause();
+  }
+
   _updateSchedule() {
     if(!this._built)return;
     const titles = this.shadowRoot.querySelectorAll('.sched-title');
@@ -2572,6 +2635,11 @@ class SprinklerDashCardV2 extends HTMLElement {
           else nextEl.textContent='rain pause · resumes when dry 🌤';
         }
         nextEl.className='sched-next'; nextEl.style.color='#ffcc44';
+        return;
+      }
+      // switch is on, but a rain pause (or rain over the limit) is active: the script's rain gate will skip the run
+      if(isOn && this._rainGateActive()){
+        nextEl.textContent='skips next run · rain 🌧'; nextEl.className='sched-next'; nextEl.style.color='#ffcc44';
         return;
       }
       nextEl.style.color='';
@@ -2640,7 +2708,9 @@ class SprinklerDashCardV2 extends HTMLElement {
     valves.forEach((s, i) => { cfg.zones[i].sw = s.entity_id; cfg.zones[i].name = fname(s) || ('Zone ' + (i + 1)); });
     if (valves.length) cfg.active_zones = valves.length;
     const weather = list.find(s => s.entity_id.startsWith('weather.'));
-    const rain = list.find(s => s.entity_id.startsWith('sensor.') && s.attributes?.device_class === 'precipitation');
+    // prefer a rolling 24h rain total: a daily total resets at midnight and misses rain that falls across it
+    const rains = list.filter(s => s.entity_id.startsWith('sensor.') && s.attributes?.device_class === 'precipitation');
+    const rain = rains.find(s => /24_?h|24_hour|last_24/i.test(s.entity_id)) || rains.find(s => !DAILY_RAIN_RE.test(s.entity_id)) || rains[0];
     const sched = list.find(s => s.entity_id.startsWith('switch.schedule_') && (s.attributes?.entities || []).includes('script.sprinkler'));
     if (weather) { cfg.weather_entity = weather.entity_id; cfg.meta_slots[2].sensor1 = weather.entity_id; }
     if (rain) { cfg.rain_sensor = rain.entity_id; cfg.meta_slots[0].sensor1 = rain.entity_id; }

@@ -4,7 +4,7 @@
 
 A fully self-contained smart irrigation dashboard card for Home Assistant. Zero YAML scripting required — install the card, create your zone duration helpers, configure it in the card editor, and press **Set up** once to create the script and automation that do the watering.
 
-![Version](https://img.shields.io/badge/version-v3.3.4-green)
+![Version](https://img.shields.io/badge/version-v3.3.5-green)
 ![Marketplace](https://img.shields.io/badge/HA%20Marketplace-Listed-orange)
 ![HA](https://img.shields.io/badge/Home%20Assistant-2024.10%2B-blue)
 ![License](https://img.shields.io/github/license/HybridRCG/sprinkler-dash-card)
@@ -84,6 +84,7 @@ A fully self-contained smart irrigation dashboard card for Home Assistant. Zero 
 
 **Automation rules**
 - Rain auto-disable — schedule turns off when rain crosses the configured mm threshold (runs in HA; slot turns yellow)
+- Rain gate — while rain is over the limit or a rain pause is counting down, **both** schedules skip their run (even if a schedule switch is on); the card's Start buttons still run. Use a rolling 24h rain sensor, not a daily total that resets at midnight
 - Rain auto-restore — schedule re-enables after the configured hours once rain is back below the threshold; more rain restarts the countdown. Only restores a pause the rain rule caused — a schedule you switched off yourself stays off
 - Pause countdown — schedule section shows "rain pause · resumes in Xh Xm"
 - Tank low-level shutoff — all valves close and the queued run is cancelled when the tank drops below the configured % (runs in HA)
@@ -209,7 +210,7 @@ Set up (Step 8) can create a schedule for `script.sprinkler` for you. Adjust the
 | Rain restore | Hours before the schedule(s) re-enable after rain clears (default 48h) |
 | Tank low % | Tank level below which all zones shut off and scheduled runs are cancelled |
 | Notify | Optional notify service for tank-low / stuck-valve alerts, e.g. `notify.mobile_app_phone` |
-| Rain sensor | Precipitation sensor in mm |
+| Rain sensor | Precipitation sensor in mm. Use a **rolling 24h** total (e.g. *Rain last 24 hours*), not a daily total that resets at midnight |
 | Weather | Any `weather.*` entity |
 | Tank litres | Optional tank volume sensor (shown in the info bar) |
 | Tank level % | Tank level sensor the low-level shutoff watches |
@@ -285,6 +286,7 @@ Tap **Last Run** to see what happened during the most recent scheduled run.
 
 | Version | Changes |
 |---|---|
+| v3.3.5 | **FIX:** Rain now stops **both** schedules. Both schedule scripts have a rain gate: a scheduled run is skipped (with a notification) while the rain sensor is over the limit or a rain pause is counting down, even if a schedule's switch was left or turned back on. A schedule that is on during a rain pause shows "skips next run · rain". The **Start** buttons on the card always run. **FIX:** Rain that falls across midnight was missed when the rain sensor is a *daily* total (it resets at midnight). The editor now warns about daily/event rain sensors, and new cards prefer a rolling 24h rain sensor. **FIX:** During a run of either schedule the numbered zone circles show progress again: ✓ watered, green watering now, amber still queued. Re-run **Set up** to update the scripts and controller. |
 | v3.3.4 | Now listed in the **Home Assistant Marketplace** (HACS became the built-in Marketplace in Home Assistant 2026.11). Install instructions, badges and the card's setup hints point to **Settings → Marketplace**; HACS instructions kept for older Home Assistant versions. No functional changes. |
 | v3.3.2 | Day pills ask before adding or removing a day (when *Confirm before activating* is on), so a stray tap can no longer silently drop a run day. Tank settings are labelled **Tank** instead of *Jojo* (your saved settings are unchanged). README images now show in HACS, minimum Home Assistant version corrected to 2024.10, docs brought up to date. |
 | v3.3.1 | With two schedules the header shows **one Start button per schedule** plus Last Run, all equal width (a running schedule turns them into one Stop). Schedule names now come from the **Scheduler switches' own names** (the editor name fields are gone). **Skip** button for schedule-2 minutes in the zone popup. |
