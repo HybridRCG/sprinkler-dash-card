@@ -4,7 +4,7 @@
 
 A fully self-contained smart irrigation dashboard card for Home Assistant. Zero YAML scripting required — install the card, create your zone duration helpers, configure it in the card editor, and press **Set up** once to create the script and automation that do the watering.
 
-![Version](https://img.shields.io/badge/version-v3.3.5-green)
+![Version](https://img.shields.io/badge/version-v3.3.6-green)
 ![Marketplace](https://img.shields.io/badge/HA%20Marketplace-Listed-orange)
 ![HA](https://img.shields.io/badge/Home%20Assistant-2024.10%2B-blue)
 ![License](https://img.shields.io/github/license/HybridRCG/sprinkler-dash-card)
@@ -286,6 +286,7 @@ Tap **Last Run** to see what happened during the most recent scheduled run.
 
 | Version | Changes |
 |---|---|
+| v3.3.6 | **FIX:** In the zone popup, changing the minutes now saves the main schedule's duration. There is a new **main schedule duration** row with − / + (it saves straight away, the same as tapping the minutes on the zone tile). Before, only the extra schedule's minutes were saved and the main one stayed the same. The big number at the top is now labelled **Manual run duration (this run only)**. |
 | v3.3.5 | **FIX:** Rain now stops **both** schedules. Both schedule scripts have a rain gate: a scheduled run is skipped (with a notification) while the rain sensor is over the limit or a rain pause is counting down, even if a schedule's switch was left or turned back on. A schedule that is on during a rain pause shows "skips next run · rain". The **Start** buttons on the card always run. **FIX:** Rain that falls across midnight was missed when the rain sensor is a *daily* total (it resets at midnight). The editor now warns about daily/event rain sensors, and new cards prefer a rolling 24h rain sensor. **FIX:** During a run of either schedule the numbered zone circles show progress again: ✓ watered, green watering now, amber still queued. Re-run **Set up** to update the scripts and controller. |
 | v3.3.4 | Now listed in the **Home Assistant Marketplace** (HACS became the built-in Marketplace in Home Assistant 2026.11). Install instructions, badges and the card's setup hints point to **Settings → Marketplace**; HACS instructions kept for older Home Assistant versions. No functional changes. |
 | v3.3.2 | Day pills ask before adding or removing a day (when *Confirm before activating* is on), so a stray tap can no longer silently drop a run day. Tank settings are labelled **Tank** instead of *Jojo* (your saved settings are unchanged). README images now show in HACS, minimum Home Assistant version corrected to 2024.10, docs brought up to date. |

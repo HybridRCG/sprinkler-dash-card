@@ -1,4 +1,4 @@
-const CARD_VERSION = '3.3.5';
+const CARD_VERSION = '3.3.6';
 const MAX_ZONES = 12;
 // ── Server-side engine ──────────────────────────────────────────────
 // Everything that must keep working when no browser is open (or when HA
@@ -2080,7 +2080,7 @@ class SprinklerDashCardV2 extends HTMLElement {
 
     const durLabel = document.createElement('div');
     durLabel.style.cssText = 'font-size:12px;color:var(--secondary-text-color,#999);margin-bottom:10px;text-transform:uppercase;font-weight:600;letter-spacing:1px';
-    durLabel.textContent = 'Manual run duration';
+    durLabel.textContent = 'Manual run duration (this run only)';
 
     const durDisplay = document.createElement('div');
     durDisplay.style.cssText = 'font-size:42px;font-weight:700;color:#4dc49a;margin:10px 0;font-family:monospace';
@@ -2130,6 +2130,48 @@ class SprinklerDashCardV2 extends HTMLElement {
     });
     if (isOn) durSection.style.display = 'none';
 
+    // schedule 1 (main) minutes for this zone — writes the zone's duration helper, saved immediately
+    // (same as tapping the minutes on the zone tile). The manual-run number above is NOT saved.
+    let d1Section = null;
+    let paint2 = null;
+    let manualTouched = false;
+    minusBtn.addEventListener('click', () => { manualTouched = true; });
+    plusBtn.addEventListener('click', () => { manualTouched = true; });
+    if (z.dur && this._hass.states[z.dur]) {
+      const lbl1 = this._schedRows()[0]?.label || 'Schedule';
+      const st1 = this._hass.states[z.dur];
+      const min1 = parseFloat(st1.attributes?.min ?? 0), max1 = parseFloat(st1.attributes?.max ?? 60);
+      let v1 = scheduledDur;
+      d1Section = document.createElement('div');
+      d1Section.style.cssText = 'margin:0 0 15px;padding:12px 15px;background:rgba(77,196,154,0.08);border-radius:8px;text-align:center';
+      const head1 = document.createElement('div');
+      head1.style.cssText = 'font-size:12px;color:var(--secondary-text-color,#999);margin-bottom:8px;text-transform:uppercase;font-weight:600;letter-spacing:1px';
+      head1.textContent = lbl1 + ' duration';
+      const show1 = document.createElement('div'); show1.style.cssText = 'font-size:26px;font-weight:700;color:#4dc49a;margin:4px 0 8px;font-family:monospace';
+      const paint1 = () => {
+        show1.textContent = v1 + ' min';
+        durUnit.textContent = 'minutes (scheduled: ' + v1 + ')';
+        if (!manualTouched) { currentDur = Math.max(1, v1); durDisplay.textContent = currentDur; }
+        if (paint2) paint2();
+      };
+      let saveT1 = null;
+      const save1 = () => { clearTimeout(saveT1); saveT1 = setTimeout(() => this._svc('input_number', 'set_value', { entity_id: z.dur, value: v1 }), 500); };
+      const mk1 = (txt, bg, fg, fn) => { const b = document.createElement('button'); b.textContent = txt;
+        b.style.cssText = 'min-width:44px;height:36px;border-radius:7px;border:none;background:'+bg+';color:'+fg+';font-size:18px;font-weight:700;cursor:pointer;padding:0 10px';
+        b.addEventListener('click', fn); return b; };
+      const row1 = document.createElement('div'); row1.style.cssText = 'display:flex;gap:8px;justify-content:center';
+      row1.append(
+        mk1('−', 'rgba(255,255,255,0.1)', '#fff', () => { v1 = Math.max(min1, v1 - 1); paint1(); save1(); }),
+        mk1('+', 'rgba(77,196,154,0.35)', '#fff', () => { v1 = Math.min(max1, v1 + 1); paint1(); save1(); }),
+      );
+      show1.textContent = v1 + ' min';
+      d1Section.append(head1, show1, row1);
+      // expose current main minutes to the schedule-2 "same as" display
+      this._popupMainDur = () => v1;
+    } else {
+      this._popupMainDur = () => scheduledDur;
+    }
+
     // schedule 2 minutes for this zone (stored in input_text.sprinkler_durations_2, saved immediately)
     let d2Section = null;
     if (this._schedEntities().length > 1 && z.sw) {
@@ -2150,10 +2192,11 @@ class SprinklerDashCardV2 extends HTMLElement {
         const show = document.createElement('div'); show.style.cssText = 'font-size:26px;font-weight:700;color:#7db8e8;margin:4px 0 8px;font-family:monospace';
         const sub = document.createElement('div'); sub.style.cssText = 'font-size:11px;color:var(--secondary-text-color,#999);margin-bottom:10px';
         const paint = () => {
-          show.textContent = v2 === undefined ? scheduledDur + ' min' : v2 === 0 ? 'skip' : v2 + ' min';
+          show.textContent = v2 === undefined ? this._popupMainDur() + ' min' : v2 === 0 ? 'skip' : v2 + ' min';
           sub.textContent = v2 === undefined ? 'same as ' + (this._schedRows()[0]?.label || 'schedule 1').toLowerCase() : v2 === 0 ? 'this zone does not run on ' + lbl2.toLowerCase() : '';
         };
         paint();
+        paint2 = paint;
         let saveT = null;
         const save = () => { clearTimeout(saveT); saveT = setTimeout(() => this._setDur2(z.sw, v2 === undefined ? null : v2), 500); };
         const mk = (txt, bg, fg, fn) => { const b = document.createElement('button'); b.textContent = txt;
@@ -2161,8 +2204,8 @@ class SprinklerDashCardV2 extends HTMLElement {
           b.addEventListener('click', fn); return b; };
         const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;justify-content:center';
         row.append(
-          mk('−', 'rgba(255,255,255,0.1)', '#fff', () => { v2 = Math.max(0, (v2 === undefined ? scheduledDur : v2) - 1); paint(); save(); }),
-          mk('+', 'rgba(125,184,232,0.35)', '#fff', () => { v2 = Math.min(60, (v2 === undefined ? scheduledDur : v2) + 1); paint(); save(); }),
+          mk('−', 'rgba(255,255,255,0.1)', '#fff', () => { v2 = Math.max(0, (v2 === undefined ? this._popupMainDur() : v2) - 1); paint(); save(); }),
+          mk('+', 'rgba(125,184,232,0.35)', '#fff', () => { v2 = Math.min(60, (v2 === undefined ? this._popupMainDur() : v2) + 1); paint(); save(); }),
           mk('Skip', 'rgba(255,180,60,0.18)', '#ffb43c', () => { v2 = 0; paint(); save(); }),
           mk('Same', 'rgba(255,255,255,0.06)', 'var(--secondary-text-color,#bbb)', () => { v2 = undefined; paint(); save(); }),
         );
@@ -2172,7 +2215,7 @@ class SprinklerDashCardV2 extends HTMLElement {
     }
 
     buttons.append(closeBtn, toggleBtn);
-    content.append(title, status, durSection, ...(d2Section ? [d2Section] : []), lastRun, buttons);
+    content.append(title, status, durSection, ...(d1Section ? [d1Section] : []), ...(d2Section ? [d2Section] : []), lastRun, buttons);
     modal.append(content);
     modal.addEventListener('click', (ev) => { if (ev.target === modal) modal.remove(); });
     document.body.appendChild(modal);
