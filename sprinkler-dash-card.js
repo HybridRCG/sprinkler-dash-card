@@ -1,4 +1,4 @@
-const CARD_VERSION = '3.3.6';
+const CARD_VERSION = '3.3.7';
 const MAX_ZONES = 12;
 // ── Server-side engine ──────────────────────────────────────────────
 // Everything that must keep working when no browser is open (or when HA
@@ -19,6 +19,7 @@ const MANUAL_LOG_E = 'input_text.sprinkler_manual_log';
 // so values follow a zone when zones are reordered) and its own script
 const DUR2_E = 'input_text.sprinkler_durations_2';
 const SCRIPT2 = 'sprinkler_2';
+const ALL_OFF_ID = 'sprinkler_all_off';
 const zoneKey = (sw) => { let h = 5381; for (let i = 0; i < sw.length; i++) h = ((h << 5) + h + sw.charCodeAt(i)) >>> 0; return h.toString(36).slice(-4); };
 const ADVANCE_EVENT = 'sprinkler_dash_advance';
 const zoneTimer = (i) => 'timer.sprinkler_zone_' + (i + 1);
@@ -401,6 +402,25 @@ class SprinklerDashCardV2 extends HTMLElement {
     };
   }
 
+  // script.sprinkler_all_off: built from the card's zone list, so it follows zone changes
+  // (a replaced controller / renamed switch makes Set up offer "Review update…").
+  // Same as the card's Stop: clear the queue first so closing valves does not advance.
+  _allOffScriptConfig() {
+    const sws = this._engineZones().map(z => z.sw);
+    const scripts = ['script.sprinkler', ...(this._schedEntities().length > 1 ? ['script.' + SCRIPT2] : [])];
+    return {
+      alias: 'Sprinkler All Off',
+      icon: 'mdi:water-off',
+      description: MARKER + '. Stops any schedule run and closes every zone valve on the card. Rebuilt from the card zones by Set up.',
+      mode: 'restart',
+      sequence: [
+        { action:'input_text.set_value', target:{ entity_id: QUEUE_E }, data:{ value: '' }, continue_on_error: true },
+        { action:'script.turn_off', target:{ entity_id: scripts }, continue_on_error: true },
+        ...(sws.length ? [{ action:'switch.turn_off', target:{ entity_id: sws }, continue_on_error: true }] : []),
+      ],
+    };
+  }
+
   // Rain gate for both schedule scripts: a scheduled run is skipped while the rain
   // sensor is over the limit or a rain pause is still counting down — whichever
   // schedule fires, and even if its switch was left (or turned back) on.
@@ -535,6 +555,18 @@ class SprinklerDashCardV2 extends HTMLElement {
           plan.warnings.push(sch[1] + ' does not run script.sprinkler, so it was left alone. Point it at script.' + SCRIPT2 + ' to use the schedule-2 minutes.');
         }
       }
+    }
+
+    // all-off script: always matches the zones on the card
+    const wantOff = this._allOffScriptConfig();
+    const curOff = await this._getConfig('script', ALL_OFF_ID);
+    if (curOff) {
+      if (!String(curOff.description || '').includes(MARKER)) plan.warnings.push('script.' + ALL_OFF_ID + ' exists and was not created by this card, so it was left alone and will not follow zone changes.');
+      else if (JSON.stringify(curOff.sequence) !== JSON.stringify(wantOff.sequence)) plan.actions.push({ label:'Update script.' + ALL_OFF_ID + ' to switch off the current zones', run: () => this._writeOwned('script', ALL_OFF_ID, wantOff) });
+    } else if (st['script.' + ALL_OFF_ID]) {
+      plan.warnings.push('script.' + ALL_OFF_ID + ' is defined in YAML, so it was left alone and will not follow zone changes.');
+    } else if (this._engineZones().length) {
+      plan.actions.push({ label:'Create script.' + ALL_OFF_ID + ' (All Off: stops a run and closes every zone, kept in sync with the zones)', run: () => this._writeOwned('script', ALL_OFF_ID, wantOff) });
     }
 
     // controller automation
